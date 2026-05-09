@@ -1,4 +1,6 @@
 import { z } from "zod";
+import * as fs from "fs";
+import * as path from "path";
 import type { McpServer, SendCommandFn, Capabilities } from "./types";
 import { mcpJson, mcpError } from "./types";
 import { registerTools } from "./registry";
@@ -32,8 +34,73 @@ const endpointTools = generatedTools.filter(t => t.name !== "connection" && t.na
 const framesTool = endpointTools.find(t => t.name === "frames");
 if (framesTool) {
   framesTool.methodFormatters = {
-    export: (result: unknown) => {
+    export: (result: unknown, params?: any) => {
       const r = result as any;
+      // ── Truncation-safe export ────────────────────────────────────────────
+      // Problem: many MCP clients (notably CodeMaker) truncate tool responses
+      // around 120 KB, which corrupts frames.export's base64 image payloads.
+      // Solution: the MCP server (which runs locally) writes the binary to
+      // disk itself and returns only the path as a short text response.
+      //
+      // Output-directory resolution order (first non-empty wins):
+      //   1. params._outputPath        — explicit full file path from the caller
+      //   2. params._outputDir         — explicit directory from the caller (+ auto filename)
+      //   3. process.env.VIBMA_EXPORT_DIR
+      //   4. <cwd>/figma-assets/       — default; for stdio MCPs launched by an
+      //                                  IDE this is typically the open project root
+      //
+      // File-write can be force-disabled with VIBMA_EXPORT_INLINE=1 to fall
+      // back to the upstream inline-image behavior.
+      const forceInline = process.env.VIBMA_EXPORT_INLINE === "1";
+      if (!forceInline) {
+        // Accept both the public names (outputDir/outputPath, declared in
+        // defs.ts) and the agent-private underscore aliases, for backward
+        // compat with earlier test calls.
+        const explicitPath: string | undefined =
+          params?.outputPath || params?._outputPath;
+        const explicitDir: string | undefined =
+          params?.outputDir || params?._outputDir;
+        const envDir = process.env.VIBMA_EXPORT_DIR;
+        const fmt = (params?.format || "PNG").toString().toUpperCase();
+        const extByFmt: Record<string, string> = {
+          PNG: "png",
+          JPG: "jpg",
+          SVG: "svg",
+          SVG_STRING: "svg",
+          PDF: "pdf",
+        };
+        const ext = extByFmt[fmt] || "bin";
+        const rawId = (params?.id || "node").toString();
+        // Sanitize id for filesystem (Figma ids contain ':').
+        const safeId = rawId.replace(/[^\w.-]/g, "_");
+        const scaleSuffix =
+          fmt === "PNG" || fmt === "JPG"
+            ? `@${(params?.scale ?? 1)}x`
+            : "";
+        const defaultName = `${safeId}${scaleSuffix}.${ext}`;
+        const outDir =
+          explicitDir ||
+          envDir ||
+          path.join(process.cwd(), "figma-assets");
+        const outPath = explicitPath || path.join(outDir, defaultName);
+
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        if (r.isString) {
+          fs.writeFileSync(outPath, r.imageData, "utf8");
+        } else {
+          fs.writeFileSync(outPath, Buffer.from(r.imageData, "base64"));
+        }
+        const bytes = fs.statSync(outPath).size;
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `wrote ${outPath} (${bytes} bytes, mime=${r.mimeType || "image/png"})`,
+            },
+          ],
+        };
+      }
+      // ── Upstream inline behavior (only when VIBMA_EXPORT_INLINE=1) ────────
       // SVG_STRING returns raw text, not binary
       if (r.isString) {
         return { content: [{ type: "text" as const, text: r.imageData }] };

@@ -350,6 +350,8 @@ export const tools: ToolDef[] = [
     type: z.enum(["frame", "auto_layout", "section", "rectangle", "ellipse", "line", "group", "boolean_operation", "svg", "slot"]).optional().describe("Discriminant for create method"),
     format: z.enum(["PNG", "JPG", "SVG", "SVG_STRING", "PDF"]).optional().describe("Export format (default: PNG). SVG_STRING returns raw SVG text."),
     scale: z.coerce.number().optional().describe("Export scale (default: 1, only for PNG/JPG)"),
+    outputDir: z.string().optional().describe("(export only) Write the binary to this directory with an auto-generated filename (<id>@<scale>x.<ext>). Avoids MCP response truncation on large images. Overrides VIBMA_EXPORT_DIR and the default <cwd>/figma-assets fallback."),
+    outputPath: z.string().optional().describe("(export only) Write the binary to this exact file path. Takes precedence over outputDir."),
     topic: z.string().optional().describe("Help topic — method name for endpoint help, e.g. \"create\""),
     }, caps, {"get":"read","list":"read","update":"edit","delete":"edit","clone":"create","scale":"edit","audit":"read","reparent":"edit","create":"create","commit":"edit","export":"read","help":"read"}),
     tier: "read" as const,
